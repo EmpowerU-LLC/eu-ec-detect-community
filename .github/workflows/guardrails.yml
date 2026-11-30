@@ -1,0 +1,94 @@
+name: Guardrails
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pipefail-check:
+    name: strict-mode header on executable scripts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Every executable script sets -euo pipefail
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          fail=0
+          for f in scripts/*.sh; do
+            # lib.sh is sourced, not executed: it must not force strict mode on callers.
+            case "$f" in */lib.sh) continue ;; esac
+            if ! grep -qE '^set -euo pipefail' "$f"; then
+              echo "::error file=$f::missing 'set -euo pipefail'"
+              fail=1
+            fi
+          done
+          [ "$fail" -eq 0 ] && echo "OK: all executable scripts use strict mode"
+
+  collect-no-mutate:
+    name: collect scripts stay read-only
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: No destructive mutations in collect scripts
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          fail=0
+          for f in scripts/*collect*.sh; do
+            # A collection step must never delete or recursively remove state.
+            # (Removing a script's own mktemp temp file with `rm -f` is allowed.)
+            if grep -nE 'find[^|]*-delete|rm[[:space:]]+-(rf|fr|r[[:space:]].*-f)' "$f"; then
+              echo "::error file=$f::collect script must not use 'find -delete' or 'rm -rf'"
+              fail=1
+            fi
+          done
+          [ "$fail" -eq 0 ] && echo "OK: collect scripts perform no destructive mutations"
+
+  gate-before-confirm:
+    name: mutation scripts call an isolation/host gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Any CONFIRM-gated script must call a scope gate
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          fail=0
+          # Scope: operational scripts under scripts/ that mutate host or network
+          # state. Match actual CONFIRM variable use, not comment-only mentions
+          # (hardening-audit.sh documents that CONFIRM is ignored).
+          for f in scripts/*.sh; do
+            case "$f" in */lib.sh) continue ;; esac
+            if grep -qE '\$\{CONFIRM|\$CONFIRM' "$f"; then
+              if ! grep -qE 'eu_isolation_gate|eu_require_ops_host' "$f"; then
+                echo "::error file=$f::script gates on CONFIRM but never calls eu_isolation_gate/eu_require_ops_host"
+                fail=1
+              fi
+            fi
+          done
+          [ "$fail" -eq 0 ] && echo "OK: every CONFIRM-gated script calls a scope/host gate"
+
+  bats:
+    name: lib.sh unit tests (bats)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install bats
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y bats
+          bats --version
+      - name: Run bats suite
+        run: bats tests/bats
