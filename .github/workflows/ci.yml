@@ -29,9 +29,12 @@ jobs:
       - name: Confirm entrypoints are executable
         run: |
           set -euo pipefail
-          for s in 00_preflight.sh 10_collect.sh 20_apply.sh anomaly-checks.sh easy-run.sh hardening-audit.sh; do
+          for s in 00_preflight.sh 10_collect.sh 20_apply.sh anomaly-checks.sh easy-run.sh hardening-audit.sh eu_behavior.py; do
             test -x "scripts/$s"
           done
 
+      - name: Python syntax
+        run: python3 -m py_compile scripts/eu_behavior.py
+
       - name: Regression tests
-        run: python3 tests/test_regressions.py && python3 tests/test_community_hygiene.py && python3 tests/test_hardening_audit.py
+        run: python3 tests/test_regressions.py && python3 tests/test_community_hygiene.py && python3 tests/test_hardening_audit.py && python3 tests/test_behavior.py
