@@ -660,6 +660,10 @@ eu_load_env() {
   elif [[ "$file" != /* ]]; then
     file="$root/$file"
   fi
+  # Remember when settings come from the committed template, so a mutate (CONFIRM=yes)
+  # never trusts its placeholder EU_OPS_HOST (see eu_require_ops_host).
+  _EU_ENV_FROM_EXAMPLE=0
+  [[ "$file" == */.env.example ]] && _EU_ENV_FROM_EXAMPLE=1
   load_env "$file"
 }
 
@@ -744,6 +748,13 @@ eu_require_ops_host() {
   if [[ "$got" == INVALID_HOST ]]; then
     echo "[$who] ERROR: hostname is missing or invalid; refusing to continue (fail closed)." >&2
     eu_audit_log host_invalid 4 "$who" || true
+    exit 4
+  fi
+  # A placeholder from the committed .env.example is not an operator decision: a host that
+  # happens to carry the example name (ops-01, ...) must not pass a CONFIRM=yes run.
+  if [[ "${_EU_ENV_FROM_EXAMPLE:-0}" == 1 && "${CONFIRM:-}" == yes ]]; then
+    echo "[$who] ERROR: no .env, so EU_OPS_HOST would come from the committed .env.example placeholder; copy it to .env (chmod 600) and set EU_OPS_HOST; refusing to continue (fail closed)." >&2
+    eu_audit_log host_unconfigured 4 "$who" || true
     exit 4
   fi
   if ! _eu_ops_hosts_parse; then
